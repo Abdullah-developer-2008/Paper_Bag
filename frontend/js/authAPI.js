@@ -2,16 +2,24 @@
  * ==========================================
  * API Origin Resolver
  * ==========================================
- * If the frontend is being served BY the backend itself (visiting
- * http://localhost:5000/ directly), API calls can stay same-origin.
- * If the frontend is opened from anywhere else (e.g. VS Code Live Server
- * on :5500, or a file:// path), fall back to the known local backend
- * address so requests still reach the API instead of 404ing against
- * whatever static server is hosting the HTML.
+ * Production (Vercel, or any non-local host): the backend is served from
+ * the same origin as the frontend (see vercel.json rewrites), so API calls
+ * stay same-origin — no hardcoded backend URL needed.
+ * Local development: if the frontend is being served BY the backend itself
+ * (visiting http://localhost:5000/ directly), stay same-origin too. If it's
+ * opened from anywhere else locally (e.g. VS Code Live Server on :5500),
+ * fall back to the known local backend address.
  */
 window.API_ORIGIN = (() => {
 
-    if (window.location.port === "5000") {
+    const { hostname, port } = window.location;
+    const isLocalHost = hostname === "localhost" || hostname === "127.0.0.1";
+
+    if (!isLocalHost) {
+        return "";
+    }
+
+    if (port === "5000") {
         return "";
     }
 
