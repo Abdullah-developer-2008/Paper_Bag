@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(Test-NetConnection -ComputerName \"ac-c5tf0qy-shard-00-01.nzofthw.mongodb.net\" -Port 27017)",
+      "PowerShell(Test-NetConnection -ComputerName \"ac-c5tf0qy-shard-00-02.nzofthw.mongodb.net\" -Port 27017)"
+    ]
+  }
+}
