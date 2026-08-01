@@ -12,9 +12,11 @@ const connectDB = async () => {
 
         console.log(`[MongoDB] Connected: ${connection.connection.host}`);
     } catch (error) {
+        // Don't process.exit() here: on serverless (Vercel) this file runs
+        // inside the request handler's process, and exiting kills the whole
+        // function instead of letting it return a clean error response.
         console.error("[MongoDB] Connection Failed:");
         console.error(error);
-        process.exit(1);
     }
 };
 

@@ -1,4 +1,33 @@
 /**
+ * ==========================================
+ * GLOBAL BROKEN-IMAGE FALLBACK
+ * ==========================================
+ * Some seeded/placeholder product photos 404 or point at the wrong stock
+ * photo. Swapping to a clean neutral placeholder on error (frontend-only,
+ * no product/DB data changes) keeps a broken <img> from ever showing the
+ * browser's default broken-image icon on a "premium" page.
+ */
+const PBH_FALLBACK_IMG = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">' +
+    '<rect width="400" height="300" fill="#EAF5FF"/>' +
+    '<g fill="none" stroke="#4DA8FF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">' +
+    '<rect x="130" y="90" width="140" height="120" rx="10"/>' +
+    '<path d="M130 170 165 135 200 165 240 120 270 155"/>' +
+    '<circle cx="160" cy="120" r="10"/>' +
+    '</g></svg>'
+);
+
+document.addEventListener('error', (event) => {
+    const el = event.target;
+    if (el.tagName === 'IMG' && !el.dataset.pbhFallbackApplied) {
+        el.dataset.pbhFallbackApplied = 'true';
+        el.src = PBH_FALLBACK_IMG;
+        el.style.objectFit = 'contain';
+        el.style.background = '#EAF5FF';
+    }
+}, true);
+
+/**
  * ECOPACK FLOATING TOAST NOTIFICATION GENERATOR ENGINE
  * @param {string} messageText - The clear text to display inside the popup
  * @param {string} alertType - Type setup for theme changes ('success' or 'standard')
@@ -53,15 +82,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const AppState = {
         currentPage: 'home',
-        scrollPositions: {}, 
+        currentProductId: null,
+        scrollPositions: {},
         isTransitioning: false,
         transitionDuration: 750
     };
 
     const dom = {
-        allLinks: document.querySelectorAll('.nav-menu .nav-link, .spa-cta-link, .product-cta, .hero-cta-wrapper button, .wholesale-action-btn'),
-        sidebar: document.getElementById('sidebarNav'),
-        menuToggle: document.querySelector('.menu-toggle')
+        allLinks: document.querySelectorAll('.spa-cta-link, .product-cta, .hero-cta-wrapper button, .wholesale-action-btn'),
+        navbar: document.getElementById('pbhNavbar')
     };
 
     const BASE_TITLE = document.title;
@@ -69,17 +98,43 @@ document.addEventListener('DOMContentLoaded', () => {
         home: BASE_TITLE,
         about: `About Us | ${BASE_TITLE}`,
         products: `Products | ${BASE_TITLE}`,
+        categories: `Categories | ${BASE_TITLE}`,
+        services: `Services | ${BASE_TITLE}`,
+        industries: `Industries We Serve | ${BASE_TITLE}`,
+        contact: `Contact | ${BASE_TITLE}`,
         blog: `Blog | ${BASE_TITLE}`,
         quote: `Get a Quote | ${BASE_TITLE}`,
-        cart: `Shopping Bag | ${BASE_TITLE}`
+        cart: `Shopping Bag | ${BASE_TITLE}`,
+        'product-detail': `Product | ${BASE_TITLE}`
     };
+
+    // Real, bookmarkable URLs for every page (History API), instead of the
+    // old ?p= query param. The backend already serves index.html for any
+    // path (see backend/server.js catch-all), so direct loads/refreshes of
+    // these URLs work the same as client-side navigation.
+    const PAGE_PATHS = {
+        home: '/',
+        about: '/about',
+        products: '/products',
+        categories: '/categories',
+        services: '/services',
+        industries: '/industries',
+        contact: '/contact',
+        blog: '/blog',
+        quote: '/quote',
+        cart: '/cart'
+    };
+
+    const PATH_TO_PAGE = Object.fromEntries(
+        Object.entries(PAGE_PATHS).map(([page, path]) => [path, page])
+    );
 
     /**
      * Core Router Logic Function
      */
-    function showPage(pageName, updateHistory = true, scrollSectionId = null) {
+    function showPage(pageName, updateHistory = true, scrollSectionId = null, explicitUrl = null) {
         if (AppState.isTransitioning) return;
-        
+
         // Handle in-page cross routing to Home Page sub-sections
         if (pageName === 'home-contact') {
             scrollSectionId = 'contact';
@@ -88,7 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const currentTargetPage = document.getElementById(`page-${pageName}`);
         const currentActivePage = document.getElementById(`page-${AppState.currentPage}`);
-        
+
         if (!currentTargetPage) return;
 
         // If we are already on Home and clicking contact, jump straight to scroll action
@@ -106,28 +161,28 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         currentTargetPage.classList.add('page-active');
-        updateActiveMenu(scrollSectionId ? 'home-contact' : pageName);
+        updateActiveMenu(pageName);
         document.title = PAGE_TITLES[pageName] || BASE_TITLE;
 
         setTimeout(() => {
             if (currentActivePage) {
                 currentActivePage.classList.remove('page-exit');
             }
-            
+
             // If heading to an inner section layout boundary, compute position
             if (scrollSectionId) {
                 scrollToInnerSection(currentTargetPage, scrollSectionId);
             } else {
                 currentTargetPage.scrollTop = AppState.scrollPositions[pageName] || 0;
             }
-            
+
             AppState.currentPage = pageName;
             AppState.isTransitioning = false;
         }, AppState.transitionDuration);
 
         if (updateHistory) {
-            const urlPath = pageName === 'home' ? window.location.pathname : `?p=${pageName}`;
-            history.pushState({ page: pageName, section: scrollSectionId }, '', urlPath);
+            const urlPath = explicitUrl || PAGE_PATHS[pageName] || window.location.pathname;
+            history.pushState({ page: pageName, section: scrollSectionId, productId: AppState.currentProductId }, '', urlPath);
         }
     }
 
@@ -146,12 +201,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     /**
-     * Adjust Sidebar Active State Highlights
+     * Adjust Nav Active State Highlights
      */
     function updateActiveMenu(pageName) {
         dom.allLinks.forEach(link => {
             if (!link.hasAttribute('href')) return;
-            
+
             const targetHash = link.getAttribute('href').replace('#', '');
             if (targetHash === pageName) {
                 link.classList.add('active');
@@ -164,6 +219,100 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     /**
+     * ==========================================================================
+     * PRODUCT DETAIL — data-driven page fetched from the real Product API
+     * ==========================================================================
+     */
+    async function navigateToProduct(productId, updateHistory = true) {
+        if (AppState.isTransitioning) return;
+
+        try {
+            const [productRes, listRes] = await Promise.all([
+                ProductAPI.getProduct(productId),
+                ProductAPI.listProducts().catch(() => ({ products: [] }))
+            ]);
+
+            renderProductDetail(productRes.product, listRes.products || []);
+            AppState.currentProductId = productId;
+            showPage('product-detail', updateHistory, null, `/products/${productId}`);
+
+        } catch (error) {
+            showEcoToastMessage(error.message || 'That product could not be found.', 'error');
+        }
+    }
+
+    function renderProductDetail(product, allProducts) {
+        const byId = (id) => document.getElementById(id);
+
+        document.title = `${product.name} | ${BASE_TITLE}`;
+        const metaDesc = document.querySelector('meta[name="description"]');
+        if (metaDesc) {
+            metaDesc.setAttribute('content', `${product.name} — ${product.description || 'premium eco-friendly packaging'}. Request bulk pricing and custom printing from EcoPack.`);
+        }
+
+        byId('pdBreadcrumbName').textContent = product.name;
+        byId('pdCategory').textContent = product.category;
+        byId('pdTitle').textContent = product.name;
+        byId('pdDesc').textContent = product.description || '';
+        byId('pdMaterial').textContent = product.description || 'High-grade, sustainably sourced material.';
+        byId('pdPrice').textContent = `$${Number(product.price).toFixed(2)} /pc`;
+        byId('pdMoq').textContent = `MOQ: ${product.moq || 1} units`;
+
+        const mainImg = byId('pdMainImg');
+        mainImg.src = product.image || '';
+        mainImg.alt = product.name;
+
+        const thumbs = byId('pdThumbs');
+        thumbs.innerHTML = '';
+        [product.image, product.image, product.image].forEach((src, i) => {
+            const thumb = document.createElement('div');
+            thumb.className = i === 0 ? 'is-active' : '';
+            thumb.innerHTML = `<img src="${src || ''}" alt="${product.name} view ${i + 1}" loading="lazy" decoding="async">`;
+            thumb.addEventListener('click', () => {
+                mainImg.src = src || '';
+                thumbs.querySelectorAll('div').forEach(el => el.classList.remove('is-active'));
+                thumb.classList.add('is-active');
+            });
+            thumbs.appendChild(thumb);
+        });
+
+        const addBtn = byId('pdAddToCartBtn');
+        addBtn.setAttribute('data-id', product.productId);
+        addBtn.setAttribute('data-name', product.name);
+        addBtn.setAttribute('data-step', product.step || 1);
+        addBtn.setAttribute('data-start', product.startQty || 1);
+
+        // Industries tags: a light, generic mapping off the product category
+        // (the Product model doesn't store this, so it's presentation-only).
+        const industryMap = {
+            'Bags & Carriers': ['Retail', 'Fashion', 'Events'],
+            'Drinkware': ['Coffee Shops', 'Restaurants', 'Corporate'],
+            'Food Service': ['Restaurants', 'Bakery', 'Corporate'],
+            'Utensils': ['Restaurants', 'Coffee Shops', 'Events'],
+            'Display & Merchandising': ['Retail', 'Corporate', 'Events']
+        };
+        const industries = industryMap[product.category] || ['Retail', 'Corporate'];
+        byId('pdIndustries').innerHTML = industries.map(i => `<span>${i}</span>`).join('');
+
+        // Related products: same category first, excluding the current item.
+        const related = allProducts
+            .filter(p => p.productId !== product.productId)
+            .sort((a, b) => (a.category === product.category ? -1 : 0) - (b.category === product.category ? -1 : 0))
+            .slice(0, 4);
+
+        const relatedGrid = byId('pdRelatedGrid');
+        relatedGrid.innerHTML = related.map(p => `
+            <a href="/products/${p.productId}" class="pbh-product-card pbh-related-link" data-product-id="${p.productId}" style="text-decoration:none; display:block;">
+                <div class="pbh-product-img"><img src="${p.image || ''}" alt="${p.name}" loading="lazy" decoding="async"></div>
+                <div class="pbh-product-body">
+                    <h3 class="pbh-product-title">${p.name}</h3>
+                    <p class="pbh-product-desc">${p.description || ''}</p>
+                </div>
+            </a>
+        `).join('');
+    }
+
+    /**
      * Intercept and Route Link Click Formats
      */
     function initSpaInterceptors() {
@@ -171,19 +320,30 @@ document.addEventListener('DOMContentLoaded', () => {
             link.addEventListener('click', (e) => {
                 const href = link.getAttribute('href');
                 if (!href || !href.startsWith('#')) return;
-                
+
                 e.preventDefault();
                 const targetPage = href.replace('#', '');
                 showPage(targetPage);
-
-                if (window.innerWidth <= 992 && dom.sidebar && dom.sidebar.classList.contains('open')) {
-                    toggleMobileSidebar();
-                }
             });
         });
 
+        // Product "View Details" / related-product links: real /products/:id
+        // URLs, intercepted for a smooth SPA transition (falls back to a
+        // normal page load — which still works via the server catch-all —
+        // if JS hasn't attached yet).
+        document.addEventListener('click', (e) => {
+            const link = e.target.closest('.pbh-view-details-btn, .pbh-related-link');
+            if (!link) return;
+
+            e.preventDefault();
+            const productId = link.getAttribute('data-product-id');
+            if (productId) navigateToProduct(productId);
+        });
+
         window.addEventListener('popstate', (e) => {
-            if (e.state && e.state.page) {
+            if (e.state && e.state.productId && e.state.page === 'product-detail') {
+                navigateToProduct(e.state.productId, false);
+            } else if (e.state && e.state.page) {
                 showPage(e.state.page, false, e.state.section);
             } else {
                 showPage('home', false);
@@ -191,32 +351,34 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    function toggleMobileSidebar() {
-        if (!dom.menuToggle || !dom.sidebar) return;
-        const isOpen = dom.menuToggle.classList.contains('open');
-        dom.menuToggle.setAttribute('aria-expanded', !isOpen);
-        dom.menuToggle.classList.toggle('open');
-        dom.sidebar.classList.toggle('open');
-    }
-
-    if (dom.menuToggle) {
-        dom.menuToggle.addEventListener('click', toggleMobileSidebar);
-    }
-
     initSpaInterceptors();
 
-    // Resolve an initial deep link (e.g. a shared/bookmarked "?p=products"
-    // URL, or one of the sitemap.xml entries) to the right page on first
-    // load. Previously the router only ever wrote ?p= to the URL on
-    // navigation but never read it back, so every fresh page load silently
-    // ignored it and always showed Home regardless of the URL.
-    const initialParams = new URLSearchParams(window.location.search);
-    const initialPage = initialParams.get('p');
-    if (initialPage && document.getElementById(`page-${initialPage}`)) {
-        showPage(initialPage, false);
-    } else {
+    // Resolve the initial route on first load: a real path (/products,
+    // /products/:id, ...), or the legacy ?p= query param for old bookmarks.
+    (function resolveInitialRoute() {
+        const path = window.location.pathname.replace(/\/$/, '') || '/';
+
+        const productMatch = path.match(/^\/products\/([^/]+)$/);
+        if (productMatch) {
+            navigateToProduct(productMatch[1], false);
+            return;
+        }
+
+        const pageName = PATH_TO_PAGE[path];
+        if (pageName && pageName !== 'home' && document.getElementById(`page-${pageName}`)) {
+            showPage(pageName, false);
+            return;
+        }
+
+        const initialParams = new URLSearchParams(window.location.search);
+        const legacyPage = initialParams.get('p');
+        if (legacyPage && document.getElementById(`page-${legacyPage}`)) {
+            showPage(legacyPage, false);
+            return;
+        }
+
         document.title = PAGE_TITLES.home;
-    }
+    })();
 });
 
 
@@ -520,7 +682,7 @@ const initProductInventorySystem = () => {
                 
                 dynamicItemsListHTML += `
                     <div class="checkout-mini-product-row" style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; background: #ffffff; padding: 0.5rem; border-radius: 10px; border: 1px solid #f1f5f9;">
-                        <img src="${item.img}" style="width: 50px; height: 50px; object-fit: cover; border-radius: 6px; flex-shrink: 0;">
+                        <img src="${item.img}" alt="${item.name}" decoding="async" style="width: 50px; height: 50px; object-fit: cover; border-radius: 6px; flex-shrink: 0;">
                         <div style="flex-grow: 1; min-width: 0;">
                             <h4 style="font-size: 0.9rem; font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0;">${item.name}</h4>
                             <p style="font-size: 0.75rem; color: #64748b; margin: 2px 0 0 0;">Qty: ${item.qty.toLocaleString()} pcs</p>
@@ -573,7 +735,7 @@ const initProductInventorySystem = () => {
                 </div>
 
                 <div class="item-thumbnail-frame">
-                    <img src="${item.img}" alt="${item.name}" class="item-thumb-img">
+                    <img src="${item.img}" alt="${item.name}" class="item-thumb-img" loading="lazy" decoding="async">
                 </div>
                 <div class="item-core-details">
                     <span class="item-badge-cat">${item.cat}</span>
@@ -963,4 +1125,135 @@ document.addEventListener('DOMContentLoaded', initContactForm);
 
 document.addEventListener("DOMContentLoaded", () => {
     Auth.init();
+});
+
+/**
+ * ==========================================
+ * PREMIUM B2B HOME PAGE — REDESIGN BEHAVIOR
+ * ==========================================
+ * Self-contained additions for the new #page-home layout: top navbar
+ * mobile toggle, FAQ accordion, and scroll-reveal animations. Kept
+ * separate from the SPA router above so none of the existing page
+ * navigation logic is touched.
+ */
+document.addEventListener('DOMContentLoaded', () => {
+
+    // --- Top navbar mobile toggle ---
+    const pbhNavbar = document.getElementById('pbhNavbar');
+    const pbhNavToggle = document.getElementById('pbhNavToggle');
+    const pbhNavClose = document.getElementById('pbhNavClose');
+    const pbhNavBackdrop = document.getElementById('pbhNavBackdrop');
+
+    if (pbhNavbar && pbhNavToggle) {
+        const closeMobileNav = () => {
+            pbhNavbar.classList.remove('is-open');
+            pbhNavToggle.setAttribute('aria-expanded', 'false');
+        };
+
+        pbhNavToggle.addEventListener('click', () => {
+            const isOpen = pbhNavbar.classList.toggle('is-open');
+            pbhNavToggle.setAttribute('aria-expanded', String(isOpen));
+        });
+
+        if (pbhNavClose) pbhNavClose.addEventListener('click', closeMobileNav);
+        if (pbhNavBackdrop) pbhNavBackdrop.addEventListener('click', closeMobileNav);
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') closeMobileNav();
+        });
+
+        pbhNavbar.querySelectorAll('.pbh-navlinks a').forEach(link => {
+            link.addEventListener('click', closeMobileNav);
+        });
+    }
+
+    // --- FAQ accordion ---
+    const pbhFaqList = document.getElementById('pbhFaqList');
+    if (pbhFaqList) {
+        pbhFaqList.querySelectorAll('.pbh-faq-item').forEach(item => {
+            const question = item.querySelector('.pbh-faq-question');
+            const answer = item.querySelector('.pbh-faq-answer');
+            if (!question || !answer) return;
+
+            question.addEventListener('click', () => {
+                const isOpen = item.classList.contains('is-open');
+
+                pbhFaqList.querySelectorAll('.pbh-faq-item.is-open').forEach(openItem => {
+                    if (openItem !== item) {
+                        openItem.classList.remove('is-open');
+                        openItem.querySelector('.pbh-faq-question').setAttribute('aria-expanded', 'false');
+                        openItem.querySelector('.pbh-faq-answer').style.maxHeight = null;
+                    }
+                });
+
+                item.classList.toggle('is-open', !isOpen);
+                question.setAttribute('aria-expanded', String(!isOpen));
+                answer.style.maxHeight = !isOpen ? `${answer.scrollHeight}px` : null;
+            });
+        });
+    }
+
+    // --- Testimonial auto-scroll carousel ---
+    // Duplicate the track's cards once so the CSS animation (0 -> -50%)
+    // loops seamlessly; pause-on-hover is handled purely in CSS (:hover).
+    const pbhTestimonialTrack = document.getElementById('pbhTestimonialTrack');
+    if (pbhTestimonialTrack) {
+        const originalCards = Array.from(pbhTestimonialTrack.children);
+        originalCards.forEach(card => {
+            const clone = card.cloneNode(true);
+            clone.setAttribute('aria-hidden', 'true');
+            pbhTestimonialTrack.appendChild(clone);
+        });
+    }
+
+    // --- Scroll-reveal animations ---
+    // .pbh-reveal is visible by default (see CSS) — only elements starting
+    // below the fold get the fade-in-on-scroll treatment, and a scroll-based
+    // safety net force-reveals anything the IntersectionObserver misses
+    // during a fast scroll (mouse-wheel fling, Page Down, scrollbar drag),
+    // so content can never end up permanently invisible.
+    const pbhHomePage = document.getElementById('page-home');
+    const pbhRevealEls = document.querySelectorAll('#page-home .pbh-reveal');
+
+    if (pbhHomePage && pbhRevealEls.length) {
+        const viewportHeight = pbhHomePage.clientHeight;
+
+        pbhRevealEls.forEach(el => {
+            if (el.getBoundingClientRect().top > viewportHeight) {
+                el.classList.add('pbh-reveal-pending');
+            }
+        });
+
+        const pendingEls = () => document.querySelectorAll('#page-home .pbh-reveal-pending:not(.is-visible)');
+
+        const revealObserver = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    entry.target.classList.add('is-visible');
+                    revealObserver.unobserve(entry.target);
+                }
+            });
+        }, {
+            root: pbhHomePage,
+            threshold: 0.15,
+            rootMargin: '0px 0px -60px 0px'
+        });
+
+        pendingEls().forEach(el => revealObserver.observe(el));
+
+        let revealFallbackTicking = false;
+        pbhHomePage.addEventListener('scroll', () => {
+            if (revealFallbackTicking) return;
+            revealFallbackTicking = true;
+            requestAnimationFrame(() => {
+                pendingEls().forEach(el => {
+                    if (el.getBoundingClientRect().top < pbhHomePage.clientHeight) {
+                        el.classList.add('is-visible');
+                        revealObserver.unobserve(el);
+                    }
+                });
+                revealFallbackTicking = false;
+            });
+        }, { passive: true });
+    }
 });

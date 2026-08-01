@@ -4,6 +4,7 @@ const express = require("express");
 const path = require("path");
 
 const cookieParser = require("cookie-parser");
+const compression = require("compression");
 const cors = require("cors");
 const helmet = require("helmet");
 const hpp = require("hpp");
@@ -38,6 +39,10 @@ app.use(
     })
 );
 
+// Gzip/Brotli response compression — cuts the transfer size of the HTML/CSS/JS
+// (the inline stylesheet alone is several hundred KB) by roughly 70-80%.
+app.use(compression());
+
 
 // Request logging (dev only)
 if (process.env.NODE_ENV !== "production") {
@@ -46,21 +51,30 @@ if (process.env.NODE_ENV !== "production") {
 
 
 // Default origins cover the common local dev setups (backend-served frontend
-// on :5000, and a standalone live-server/frontend dev server on :5500/:3000).
-// Override via ALLOWED_ORIGINS in .env for staging/production domains.
-const allowedOrigins = (
-    process.env.ALLOWED_ORIGINS
+// on :5000, and a standalone live-server/frontend dev server on :5500/:3000),
+// plus every Vercel domain this deployment could actually be reached at.
+// Vercel injects VERCEL_URL (the current deployment's unique URL) and
+// VERCEL_PROJECT_PRODUCTION_URL (the stable production domain) automatically
+// on every build, so the allowed origin list stays correct across preview
+// deploys and Vercel project/domain renames without ever needing a manual
+// ALLOWED_ORIGINS update. Set ALLOWED_ORIGINS in .env only if you need to
+// allow a custom domain outside of *.vercel.app.
+const vercelOrigins = [process.env.VERCEL_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]
+    .filter(Boolean)
+    .map(host => `https://${host}`);
+
+const allowedOrigins = [
+    "http://127.0.0.1:5500",
+    "http://localhost:5500",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5000",
+    "http://127.0.0.1:5000",
+    ...vercelOrigins,
+    ...(process.env.ALLOWED_ORIGINS
         ? process.env.ALLOWED_ORIGINS.split(",").map(origin => origin.trim())
-        : [
-            "http://127.0.0.1:5500",
-            "http://localhost:5500",
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://localhost:5000",
-            "http://127.0.0.1:5000",
-            "https://paperbag-mu.vercel.app"
-        ]
-);
+        : [])
+];
 
 app.use(cors({
     origin: function (origin, callback) {
@@ -105,8 +119,18 @@ const authLimiter = rateLimit({
 
 
 // Static Files (serves the sibling frontend/ folder)
+// Images are cached for a week (rarely change, biggest payload win); HTML/JS/CSS
+// stay short-lived since they aren't fingerprinted and change on every deploy.
 const frontendDir = path.join(__dirname, "..", "frontend");
-app.use(express.static(frontendDir));
+app.use(express.static(frontendDir, {
+    setHeaders: (res, filePath) => {
+        if (/\.(png|jpe?g|webp|gif|svg|ico|woff2?)$/i.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=604800, immutable");
+        } else {
+            res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
+        }
+    }
+}));
 
 
 // Routes
